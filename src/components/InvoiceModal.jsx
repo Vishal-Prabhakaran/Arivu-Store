@@ -1,7 +1,32 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useMemo } from "react";
+import { Modal, Button, Input, Alert, Tooltip } from "antd";
+import {
+  PrinterOutlined,
+  DownloadOutlined,
+  WhatsAppOutlined,
+  ShareAltOutlined,
+  PhoneOutlined,
+} from "@ant-design/icons";
+import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
-import autoTable from "jspdf-autotable";
-import { formatINR, formatQty } from "../utils/formatters";
+import { supabase } from "../lib/supabaseClient";
+import { formatINR } from "../utils/formatters";
+
+const STORE_NAME = "ARIVU STORE";
+const STORE_PHONE = "+919360545234";
+const WHATSAPP_FUNCTION_NAME = "send-whatsapp-invoice";
+
+const blobToBase64 = (blob) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || "");
+      const base64 = result.includes(",") ? result.split(",")[1] : result;
+      resolve(base64);
+    };
+    reader.onerror = () => reject(new Error("Failed to read generated PDF."));
+    reader.readAsDataURL(blob);
+  });
 
 const normalizePhoneForWhatsApp = (raw) => {
   const digits = String(raw || "").replace(/\D/g, "");
@@ -10,276 +35,766 @@ const normalizePhoneForWhatsApp = (raw) => {
   return digits;
 };
 
-const buildBillPdf = (invoice) => {
-  const doc = new jsPDF({ unit: "pt", format: "a4" });
-  const lineItems = Array.isArray(invoice.items) ? invoice.items : [];
-  const dateLabel = new Date(invoice.date || Date.now()).toLocaleString("en-IN");
-
-  doc.setFillColor(4, 120, 87);
-  doc.rect(0, 0, 595, 88, "F");
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(20);
-  doc.text("ARIVU STORE", 40, 38);
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(10);
-  // doc.text("Departmental Store • Madurai, TN • GSTIN: 33AABCA1234Z1Z5", 40, 58);
-  doc.text(`Invoice: ${invoice.id || "-"}   |   Date: ${dateLabel}`, 40, 74);
-
-  doc.setTextColor(30, 41, 59);
-  doc.setFontSize(10);
-  doc.text(`Customer: ${invoice.customerName || "Walk-in Customer"}`, 40, 114);
-  doc.text(`Phone: ${invoice.customerPhone || "-"}`, 40, 130);
-  doc.text(`Cashier: ${invoice.cashier || "Staff"}`, 360, 114);
-  doc.text(`Payment: ${invoice.paymentMode || "Cash"}`, 360, 130);
-
-  autoTable(doc, {
-    startY: 150,
-    head: [["Item", "Qty", "Rate", "GST", "Amount"]],
-    body: lineItems.map((item) => [
-      item.name,
-      formatQty(item.qty, item.unit),
-      Number(item.price || 0).toFixed(2),
-      `${item.gst ?? 0}%`,
-      Number(item.lineTotal || 0).toFixed(2),
-    ]),
-    styles: { fontSize: 9, cellPadding: 6 },
-    headStyles: { fillColor: [4, 120, 87] },
-  });
-
-  const y = (doc.lastAutoTable?.finalY || 220) + 24;
-  doc.setFontSize(10);
-  doc.text(`Subtotal: Rs. ${Number(invoice.subtotal || 0).toFixed(2)}`, 360, y);
-  doc.text(`GST: Rs. ${Number(invoice.totalGst || 0).toFixed(2)}`, 360, y + 16);
-  doc.text(`Discount: -Rs. ${Number(invoice.discountAmount || 0).toFixed(2)}`, 360, y + 32);
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.text(`Grand Total: Rs. ${Number(invoice.grandTotal || 0).toFixed(2)}`, 360, y + 56);
-
-  return doc;
+const formatReceiptDate = (dateInput) => {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  if (Number.isNaN(d.getTime())) return "-";
+  const day = d.getDate();
+  const month = d.toLocaleString("en-IN", { month: "short" });
+  const year = d.getFullYear();
+  const time = d
+    .toLocaleString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true })
+    .toUpperCase();
+  return `${day} ${month} ${year} - ${time}`;
 };
 
+const formatReceiptQty = (qty) => {
+  const num = Number(qty || 0);
+  if (Number.isNaN(num)) return "0";
+  return String(Number(num.toFixed(3)));
+};
+
+const sanitizeFileName = (name) =>
+  String(name || "Arivu-Bill")
+    .replace(/[^a-zA-Z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+
 const InvoiceModal = ({ invoice, onClose }) => {
-  const [statusMsg, setStatusMsg] = useState("");
-  const [busy, setBusy] = useState(false);
+  const receiptRef = useRef(null);
+  const initialPhone =
+    invoice?.customerPhone && invoice.customerPhone !== "-" ? invoice.customerPhone : "";
+  const [whatsappPhone, setWhatsappPhone] = useState(initialPhone);
+  const [status, setStatus] = useState(null); // { type: "success" | "info" | "warning" | "error", text, chatUrl? }
+  const [busyAction, setBusyAction] = useState(""); // "" | "pdf" | "whatsapp" | "share"
+
+  const lineItems = useMemo(
+    () => (Array.isArray(invoice?.items) ? invoice.items : []),
+    [invoice]
+  );
 
   if (!invoice) return null;
 
-  const lineItems = Array.isArray(invoice.items) ? invoice.items : [];
-  const parsedDate = invoice.date ? new Date(invoice.date) : new Date();
-  const formattedDate = Number.isNaN(parsedDate.getTime())
-    ? "-"
-    : parsedDate.toLocaleString("en-IN");
+  const formattedDate = formatReceiptDate(invoice.date);
+  const itemCount = lineItems.length;
+  const totalUnits = Number(
+    lineItems.reduce((sum, item) => sum + Number(item.qty || 0), 0).toFixed(3)
+  );
+  const grandTotal = Number(invoice.grandTotal || 0);
+  const subtotal = Number(invoice.subtotal || 0);
+  const totalGst = Number(invoice.totalGst || 0);
+  const discountAmount = Number(invoice.discountAmount || 0);
+  const paymentMode = invoice.paymentMode || "Cash";
+  const rawCashReceived = Number(invoice.cashReceived ?? invoice.cash_received ?? 0);
+  const cashReceivedDisplay =
+    paymentMode === "Cash" ? (rawCashReceived > 0 ? rawCashReceived : grandTotal) : 0;
+  const changeDisplay =
+    paymentMode === "Cash"
+      ? Math.max(0, Number(invoice.change ?? invoice.change_due ?? cashReceivedDisplay - grandTotal))
+      : 0;
+  const showCustomerMeta =
+    (invoice.customerName && invoice.customerName !== "Walk-in Customer") ||
+    (invoice.customerPhone && invoice.customerPhone !== "-");
 
-  const fileName = `${invoice.id || "Arivu-Bill"}.pdf`;
+  const fileName = `${sanitizeFileName(invoice.id || "Arivu-Bill")}.pdf`;
 
-  const handleDownloadPdf = () => {
-    const doc = buildBillPdf(invoice);
-    doc.save(fileName);
-    setStatusMsg(`Downloaded ${fileName}`);
+  const generateReceiptPdfBlob = async () => {
+    const node = receiptRef.current;
+    if (!node) throw new Error("Receipt preview not ready.");
+
+    const captureScale = node.scrollHeight > 1800 ? 2 : 2.5;
+    const canvas = await html2canvas(node, {
+      scale: captureScale,
+      useCORS: true,
+      backgroundColor: "#ffffff",
+      logging: false,
+      width: node.scrollWidth,
+      height: node.scrollHeight,
+      windowWidth: node.scrollWidth,
+    });
+
+    const imgData = canvas.toDataURL("image/png", 1.0);
+    // Thermal receipt width: 80mm, dynamic height matching exact content aspect ratio
+    const pdfWidthMm = 80;
+    const pdfHeightMm = Math.max(100, (canvas.height * pdfWidthMm) / canvas.width);
+
+    const doc = new jsPDF({
+      orientation: "portrait",
+      unit: "mm",
+      format: [pdfWidthMm, pdfHeightMm],
+      compress: true,
+    });
+
+    doc.addImage(imgData, "PNG", 0, 0, pdfWidthMm, pdfHeightMm, undefined, "FAST");
+    const blob = doc.output("blob");
+    return { doc, blob };
   };
 
-  const handleSendWhatsAppPdf = async () => {
-    setBusy(true);
-    setStatusMsg("");
+  const handleDownloadPdf = async () => {
+    setBusyAction("pdf");
+    setStatus(null);
     try {
-      const doc = buildBillPdf(invoice);
-      const blob = doc.output("blob");
-      const file = new File([blob], fileName, { type: "application/pdf" });
-
-      const summary = [
-        `*ARIVU STORE — Tax Invoice*`,
-        `Invoice: *${invoice.id || "-"}*`,
-        `Date: ${formattedDate}`,
-        `Customer: ${invoice.customerName || "Walk-in Customer"}`,
-        `Items: ${lineItems.length}`,
-        `Grand Total: *${formatINR(invoice.grandTotal)}* (${invoice.paymentMode || "Cash"})`,
-        `Thank you for shopping with us!`,
-      ].join("\n");
-
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          title: `Arivu Store Bill ${invoice.id || ""}`,
-          text: summary,
-          files: [file],
-        });
-        setStatusMsg("Shared PDF via WhatsApp/share sheet.");
-        return;
-      }
-
-      // Desktop / browsers without file-share support: download PDF + open WhatsApp chat
+      const { doc } = await generateReceiptPdfBlob();
       doc.save(fileName);
-      const phone = normalizePhoneForWhatsApp(invoice.customerPhone);
-      const url = phone
-        ? `https://wa.me/${phone}?text=${encodeURIComponent(summary)}`
-        : `https://wa.me/?text=${encodeURIComponent(summary)}`;
-      window.open(url, "_blank", "noopener,noreferrer");
-      setStatusMsg(`PDF downloaded as ${fileName}. Attach it in the opened WhatsApp chat.`);
+      setStatus({ type: "success", text: `Downloaded ${fileName}` });
     } catch (err) {
-      if (err?.name !== "AbortError") {
-        setStatusMsg(err?.message || "Could not share PDF to WhatsApp.");
-      }
+      setStatus({ type: "error", text: err?.message || "Failed to generate PDF." });
     } finally {
-      setBusy(false);
+      setBusyAction("");
     }
   };
 
+  const handleShareNativeFile = async () => {
+    setBusyAction("share");
+    setStatus(null);
+    try {
+      const { blob } = await generateReceiptPdfBlob();
+      const file = new File([blob], fileName, { type: "application/pdf" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: fileName,
+          files: [file],
+        });
+        setStatus({ type: "success", text: `Shared ${fileName} successfully.` });
+      } else {
+        setStatus({
+          type: "info",
+          text: "Direct file sharing is not supported on this browser. Use PDF Download.",
+        });
+      }
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        setStatus({ type: "error", text: err?.message || "Could not share PDF file." });
+      }
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleSendWhatsApp = async () => {
+    setBusyAction("whatsapp");
+    setStatus(null);
+
+    try {
+      const phone = normalizePhoneForWhatsApp(whatsappPhone);
+      const { doc, blob } = await generateReceiptPdfBlob();
+
+      // 1. Primary path: send the ACTUAL PDF document directly to the customer's WhatsApp number
+      // via Supabase Edge Function ("send-whatsapp-invoice" using Meta WhatsApp Business Cloud API).
+      if (phone) {
+        const pdfBase64 = await blobToBase64(blob);
+        const { data, error } = await supabase.functions.invoke(WHATSAPP_FUNCTION_NAME, {
+          body: {
+            to: phone,
+            filename: fileName,
+            pdfBase64,
+            caption: `${STORE_NAME} - ${invoice.id || ""}`.trim(),
+          },
+        });
+
+        if (!error && data?.ok) {
+          setStatus({
+            type: "success",
+            text: `Invoice PDF (${fileName}) sent directly to WhatsApp +${phone}.`,
+          });
+          return;
+        }
+
+        // Parse JSON body from Supabase Edge Function non-2xx response if present
+        let fnPayload = data;
+        if (error?.context && typeof error.context.json === "function") {
+          try {
+            fnPayload = await error.context.json();
+          } catch {
+            // ignore non-JSON error bodies
+          }
+        }
+
+        const errText = fnPayload?.error || error?.message || "";
+        const isNotConfigured =
+          fnPayload?.code === "MISSING_SECRETS" ||
+          error?.context?.status === 404 ||
+          error?.context?.status === 503 ||
+          /not found|404|failed to send a request|functionsfetcherror|edge function/i.test(
+            errText
+          );
+
+        if (!isNotConfigured && errText) {
+          setStatus({
+            type: "error",
+            text: `Could not send PDF via WhatsApp API: ${errText}`,
+          });
+          return;
+        }
+      }
+
+      // 2. If native OS PDF file-sharing is available (Android/iOS), share ONLY the actual PDF file (no text-only message).
+      const file = new File([blob], fileName, { type: "application/pdf" });
+      const canShareFile =
+        typeof navigator !== "undefined" &&
+        navigator.canShare &&
+        navigator.canShare({ files: [file] });
+
+      if (canShareFile) {
+        await navigator.share({
+          title: fileName,
+          files: [file],
+        });
+        setStatus({
+          type: "success",
+          text: `Shared ${fileName} as PDF. Choose WhatsApp to send the file.`,
+        });
+        return;
+      }
+
+      // 3. Desktop browser without WhatsApp Cloud API backend configured:
+      // DO NOT send a text-only wa.me message! Save the PDF and let the user attach it directly.
+      doc.save(fileName);
+      const chatUrl = phone ? `https://wa.me/${phone}` : "https://web.whatsapp.com/";
+      setStatus({
+        type: "warning",
+        text: phone
+          ? `PDF downloaded (${fileName}). Browsers cannot attach a local PDF directly to a wa.me link — no text message was sent. Deploy the included "send-whatsapp-invoice" Supabase Edge Function for automatic 1-click PDF delivery, or open the chat below and attach ${fileName}.`
+          : `PDF downloaded (${fileName}). Enter the customer's WhatsApp number above, or attach the downloaded PDF in WhatsApp.`,
+        chatUrl,
+      });
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        setStatus({ type: "error", text: err?.message || "Could not send invoice PDF." });
+      }
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  // Pure inline hex styling inside #printable-invoice so html2canvas renders Tamil + ₹ with ZERO oklch errors
+  const fontFamily =
+    'system-ui, -apple-system, "Segoe UI", "Noto Sans Tamil", "Latha", Roboto, Arial, sans-serif';
+
   return (
-    <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
-        {/* Printable Receipt Body */}
-        <div className="text-slate-800" id="printable-invoice">
-          <div className="bg-gradient-to-r from-emerald-800 to-teal-700 text-white px-6 py-5 flex items-center justify-between gap-4">
-            <div>
-              <span className="inline-block text-[10px] uppercase tracking-widest bg-white/15 px-2 py-0.5 rounded-full mb-1">
-                Tax Invoice
-              </span>
-              <h2 className="text-2xl font-extrabold tracking-tight">ARIVU STORE</h2>
-              <p className="text-xs text-emerald-100">
-                {/* Departmental Store • Madurai, TN • GSTIN: 33AABCA1234Z1Z5 */}
-              </p>
+    <Modal
+      open={Boolean(invoice)}
+      onCancel={onClose}
+      footer={null}
+      centered
+      width={440}
+      destroyOnHidden
+      styles={{
+        body: { padding: 0, maxHeight: "88dvh", display: "flex", flexDirection: "column" },
+        container: { padding: 0, borderRadius: 16, overflow: "hidden" },
+      }}
+      className="print:shadow-none"
+    >
+      {/* Scrollable Receipt Preview matching reference thermal PDF layout */}
+      <div
+        style={{
+          overflowY: "auto",
+          flex: 1,
+          backgroundColor: "#f1f5f9",
+          padding: "12px",
+          display: "flex",
+          justifyContent: "center",
+        }}
+      >
+        <div
+          id="printable-invoice"
+          ref={receiptRef}
+          style={{
+            width: "100%",
+            maxWidth: "340px",
+            backgroundColor: "#ffffff",
+            color: "#1f2937",
+            fontFamily,
+            padding: "20px 14px 24px",
+            boxSizing: "border-box",
+            boxShadow: "0 1px 4px rgba(15, 23, 42, 0.08)",
+            borderRadius: "4px",
+          }}
+        >
+          {/* Store Header */}
+          <div style={{ textAlign: "center", paddingBottom: "10px" }}>
+            <div
+              style={{
+                fontSize: "23px",
+                fontWeight: 800,
+                letterSpacing: "0.02em",
+                color: "#2b2b2b",
+                lineHeight: 1.15,
+              }}
+            >
+              {STORE_NAME}
             </div>
-            <div className="text-right text-xs bg-black/15 rounded-xl px-3 py-2">
-              <p className="text-emerald-100">Invoice No.</p>
-              <p className="font-bold text-sm">{invoice.id || "-"}</p>
+            <div
+              style={{
+                fontSize: "11px",
+                color: "#4b5563",
+                marginTop: "3px",
+                letterSpacing: "0.02em",
+              }}
+            >
+              {STORE_PHONE}
             </div>
           </div>
 
-          <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 grid grid-cols-2 gap-3 text-xs">
-            <div>
-              <p className="text-slate-400 uppercase font-semibold text-[10px]">Billed To</p>
-              <p className="font-semibold text-slate-800 mt-0.5">
-                {invoice.customerName || "Walk-in Customer"}
-              </p>
-              <p className="text-slate-600">{invoice.customerPhone || "-"}</p>
+          <div
+            style={{
+              height: "1px",
+              backgroundColor: "#e5e7eb",
+              marginBottom: "16px",
+            }}
+          />
+
+          {/* Receipt Number & Date */}
+          <div style={{ textAlign: "center", marginBottom: "12px" }}>
+            <div style={{ fontSize: "11.5px", color: "#374151", lineHeight: 1.5 }}>
+              Receipt# {invoice.id || "-"}
             </div>
-            <div className="text-right">
-              <p className="text-slate-400 uppercase font-semibold text-[10px]">Meta</p>
-              <p className="text-slate-700 mt-0.5">{formattedDate}</p>
-              <p className="text-slate-600">
-                Cashier: <span className="font-medium">{invoice.cashier || "Staff"}</span>
-              </p>
+            <div style={{ fontSize: "11px", color: "#4b5563", lineHeight: 1.5 }}>
+              Date : {formattedDate}
             </div>
+            {showCustomerMeta && (
+              <div style={{ fontSize: "10.5px", color: "#6b7280", marginTop: "3px" }}>
+                {invoice.customerName && invoice.customerName !== "Walk-in Customer"
+                  ? invoice.customerName
+                  : ""}
+                {invoice.customerName &&
+                invoice.customerName !== "Walk-in Customer" &&
+                invoice.customerPhone &&
+                invoice.customerPhone !== "-"
+                  ? " • "
+                  : ""}
+                {invoice.customerPhone && invoice.customerPhone !== "-"
+                  ? invoice.customerPhone
+                  : ""}
+              </div>
+            )}
           </div>
 
-          <div className="px-6 py-4 max-h-64 overflow-y-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500 uppercase text-[10px]">
-                  <th className="text-left pb-2">Item</th>
-                  <th className="text-right pb-2">Qty</th>
-                  <th className="text-right pb-2">Rate</th>
-                  <th className="text-right pb-2">Amount</th>
+          {/* Summary Bar Table: P Mode | I# | U# | Amount */}
+          <table
+            style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              marginBottom: "12px",
+              fontSize: "11px",
+            }}
+          >
+            <thead>
+              <tr style={{ backgroundColor: "#f3f4f6", color: "#1f2937" }}>
+                <th
+                  style={{
+                    textAlign: "left",
+                    padding: "6px 6px",
+                    fontWeight: 700,
+                    fontSize: "11px",
+                  }}
+                >
+                  P Mode
+                </th>
+                <th
+                  style={{
+                    textAlign: "center",
+                    padding: "6px 4px",
+                    fontWeight: 700,
+                    fontSize: "11px",
+                  }}
+                >
+                  I#
+                </th>
+                <th
+                  style={{
+                    textAlign: "center",
+                    padding: "6px 4px",
+                    fontWeight: 700,
+                    fontSize: "11px",
+                  }}
+                >
+                  U#
+                </th>
+                <th
+                  style={{
+                    textAlign: "right",
+                    padding: "6px 6px",
+                    fontWeight: 700,
+                    fontSize: "11px",
+                  }}
+                >
+                  Amount
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr style={{ borderBottom: "1px solid #eceff1" }}>
+                <td style={{ padding: "8px 6px", color: "#374151" }}>{paymentMode}</td>
+                <td style={{ padding: "8px 4px", textAlign: "center", color: "#374151" }}>
+                  {itemCount}
+                </td>
+                <td style={{ padding: "8px 4px", textAlign: "center", color: "#374151" }}>
+                  {totalUnits}
+                </td>
+                <td
+                  style={{
+                    padding: "8px 6px",
+                    textAlign: "right",
+                    fontWeight: 700,
+                    color: "#111827",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {formatINR(grandTotal)}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          {/* Items Table: Name | Price | Qty | Total */}
+          <table
+            style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              fontSize: "11px",
+              tableLayout: "fixed",
+            }}
+          >
+            <thead>
+              <tr style={{ backgroundColor: "#f3f4f6", color: "#1f2937" }}>
+                <th
+                  style={{
+                    width: "36%",
+                    textAlign: "left",
+                    padding: "6px 6px",
+                    fontWeight: 700,
+                  }}
+                >
+                  Name
+                </th>
+                <th
+                  style={{
+                    width: "24%",
+                    textAlign: "right",
+                    padding: "6px 4px",
+                    fontWeight: 700,
+                  }}
+                >
+                  Price
+                </th>
+                <th
+                  style={{
+                    width: "16%",
+                    textAlign: "center",
+                    padding: "6px 4px",
+                    fontWeight: 700,
+                  }}
+                >
+                  Qty
+                </th>
+                <th
+                  style={{
+                    width: "24%",
+                    textAlign: "right",
+                    padding: "6px 6px",
+                    fontWeight: 700,
+                  }}
+                >
+                  Total
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {lineItems.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan="4"
+                    style={{
+                      textAlign: "center",
+                      padding: "16px 6px",
+                      color: "#9ca3af",
+                    }}
+                  >
+                    No line items recorded.
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {lineItems.length === 0 ? (
-                  <tr>
-                    <td colSpan="4" className="text-center py-4 text-slate-400">
-                      No line items recorded.
+              ) : (
+                lineItems.map((item, idx) => (
+                  <tr
+                    key={`${item.id ?? "line"}-${item.name}-${idx}`}
+                    style={{
+                      borderBottom: "1px solid #f1f5f9",
+                      verticalAlign: "top",
+                    }}
+                  >
+                    <td
+                      style={{
+                        padding: "7px 4px 7px 6px",
+                        color: "#374151",
+                        lineHeight: 1.35,
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      <div>{item.name}</div>
+                      {Number(item.gst) > 0 && (
+                        <div style={{ fontSize: "9.5px", color: "#9ca3af", marginTop: "1px" }}>
+                          GST {item.gst}%
+                        </div>
+                      )}
+                    </td>
+                    <td
+                      style={{
+                        padding: "7px 4px",
+                        textAlign: "right",
+                        color: "#374151",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {formatINR(item.price)}
+                    </td>
+                    <td
+                      style={{
+                        padding: "7px 4px",
+                        textAlign: "center",
+                        color: "#374151",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {formatReceiptQty(item.qty)}
+                    </td>
+                    <td
+                      style={{
+                        padding: "7px 6px 7px 4px",
+                        textAlign: "right",
+                        color: "#111827",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {formatINR(item.lineTotal)}
                     </td>
                   </tr>
-                ) : (
-                  lineItems.map((item, idx) => (
-                    <tr key={`${item.id ?? "line"}-${item.name}-${idx}`}>
-                      <td className="py-2 pr-2 font-medium text-slate-800">
-                        {item.name}
-                        <span className="block text-[10px] text-slate-400">
-                          GST {item.gst ?? 0}%
-                        </span>
-                      </td>
-                      <td className="py-2 text-right text-slate-700 whitespace-nowrap">
-                        {formatQty(item.qty, item.unit)}
-                      </td>
-                      <td className="py-2 text-right text-slate-700 whitespace-nowrap">
-                        {formatINR(item.price)}
-                      </td>
-                      <td className="py-2 text-right font-semibold text-slate-900 whitespace-nowrap">
-                        {formatINR(item.lineTotal)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                ))
+              )}
+            </tbody>
+          </table>
 
-          <div className="px-6 pb-5">
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-1.5 text-xs">
-              <div className="flex justify-between text-slate-600">
-                <span>Subtotal</span>
-                <span>{formatINR(invoice.subtotal)}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>GST</span>
-                <span>{formatINR(invoice.totalGst)}</span>
-              </div>
-              <div className="flex justify-between text-emerald-700">
-                <span>Discount</span>
-                <span>-{formatINR(invoice.discountAmount)}</span>
-              </div>
-              <div className="flex justify-between items-center pt-2 mt-1 border-t border-slate-200">
-                <span className="font-bold text-sm text-slate-900">
-                  Grand Total ({invoice.paymentMode || "Cash"})
-                </span>
-                <span className="font-extrabold text-lg text-emerald-800">
-                  {formatINR(invoice.grandTotal)}
-                </span>
-              </div>
+          {/* Totals Section */}
+          <div
+            style={{
+              borderTop: "1.5px solid #1f2937",
+              marginTop: "6px",
+              paddingTop: "10px",
+              fontSize: "11.5px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                padding: "3px 6px",
+                color: "#4b5563",
+              }}
+            >
+              <span>Subtotal</span>
+              <span>{formatINR(subtotal)}</span>
             </div>
 
-            <p className="text-center text-[11px] text-slate-400 mt-3">
-              Thank you for shopping at Arivu Store!
-            </p>
+            {totalGst > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  padding: "3px 6px",
+                  color: "#4b5563",
+                }}
+              >
+                <span>GST</span>
+                <span>{formatINR(totalGst)}</span>
+              </div>
+            )}
+
+            {discountAmount > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  padding: "3px 6px",
+                  color: "#047857",
+                }}
+              >
+                <span>Discount</span>
+                <span>-{formatINR(discountAmount)}</span>
+              </div>
+            )}
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                padding: "5px 6px 8px",
+                fontWeight: 700,
+                fontSize: "12.5px",
+                color: "#111827",
+              }}
+            >
+              <span>Grand Total</span>
+              <span>{formatINR(grandTotal)}</span>
+            </div>
+
+            {paymentMode === "Cash" && (
+              <div
+                style={{
+                  borderTop: "1px solid #e5e7eb",
+                  paddingTop: "7px",
+                  fontSize: "11px",
+                  color: "#374151",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "flex-end",
+                    gap: "18px",
+                    padding: "2px 6px",
+                  }}
+                >
+                  <span style={{ color: "#4b5563" }}>Cash Received</span>
+                  <span style={{ minWidth: "74px", textAlign: "right" }}>
+                    {formatINR(cashReceivedDisplay)}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "flex-end",
+                    gap: "18px",
+                    padding: "2px 6px",
+                  }}
+                >
+                  <span style={{ color: "#4b5563" }}>Change Amount</span>
+                  <span style={{ minWidth: "74px", textAlign: "right" }}>
+                    {formatINR(changeDisplay)}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
 
-        {statusMsg && (
-          <div className="mx-6 mb-3 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs print:hidden">
-            {statusMsg}
-          </div>
-        )}
-
-        {/* Action Bar: Print Bill + WhatsApp PDF right beside it */}
-        <div className="bg-slate-100 border-t border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 print:hidden">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-          >
-            Close
-          </button>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+          {/* Receipt Footer */}
+          <div style={{ textAlign: "center", marginTop: "22px" }}>
+            <div style={{ fontSize: "11px", color: "#4b5563" }}>Thank You! Visit again!</div>
+            <div
+              style={{
+                fontSize: "10.5px",
+                fontWeight: 700,
+                color: "#9ca3af",
+                marginTop: "6px",
+              }}
             >
-              PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs"
-            >
-              Print Bill
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleSendWhatsAppPdf}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-50 text-white shadow-xs"
-            >
-              {busy ? "Preparing..." : "WhatsApp PDF"}
-            </button>
+              {STORE_NAME}
+            </div>
           </div>
         </div>
       </div>
-    </div>
+
+      {/* Controls Bar (hidden when printing) */}
+      <div className="bg-white border-t border-slate-200 px-3 sm:px-3.5 py-3 space-y-2.5 print:hidden">
+        {status && (
+          <Alert
+            type={status.type}
+            showIcon
+            closable
+            onClose={() => setStatus(null)}
+            message={
+              <div className="text-xs space-y-2 break-words">
+                <div>{status.text}</div>
+                {status.chatUrl && (
+                  <Button
+                    size="small"
+                    type="primary"
+                    block
+                    icon={<WhatsAppOutlined />}
+                    style={{ backgroundColor: "#16A34A", borderColor: "#16A34A" }}
+                    onClick={() => window.open(status.chatUrl, "_blank", "noopener,noreferrer")}
+                  >
+                    Open WhatsApp Chat to Attach PDF
+                  </Button>
+                )}
+              </div>
+            }
+          />
+        )}
+
+        {/* Direct Customer WhatsApp Phone Input */}
+        <Input
+          prefix={<PhoneOutlined className="text-slate-400" />}
+          placeholder="Customer WhatsApp number (e.g. 9876543210)"
+          value={whatsappPhone}
+          onChange={(e) => setWhatsappPhone(e.target.value)}
+          inputMode="tel"
+          allowClear
+          size="large"
+        />
+
+        {/* Responsive Action Buttons: stacked neatly on mobile, single row on desktop */}
+        <div className="space-y-2 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-2">
+          <div className="grid grid-cols-3 gap-1.5 sm:flex sm:items-center sm:gap-1.5">
+            <Tooltip title="Download receipt PDF">
+              <Button
+                icon={<DownloadOutlined />}
+                loading={busyAction === "pdf"}
+                disabled={Boolean(busyAction)}
+                onClick={handleDownloadPdf}
+                size="middle"
+                className="w-full sm:w-auto"
+              >
+                PDF
+              </Button>
+            </Tooltip>
+
+            <Tooltip title="Print receipt">
+              <Button
+                icon={<PrinterOutlined />}
+                onClick={() => window.print()}
+                disabled={Boolean(busyAction)}
+                size="middle"
+                className="w-full sm:w-auto"
+              >
+                Print
+              </Button>
+            </Tooltip>
+
+            {typeof navigator !== "undefined" && navigator.canShare ? (
+              <Tooltip title="Attach PDF via mobile share sheet">
+                <Button
+                  icon={<ShareAltOutlined />}
+                  loading={busyAction === "share"}
+                  disabled={Boolean(busyAction)}
+                  onClick={handleShareNativeFile}
+                  size="middle"
+                  className="w-full sm:w-auto"
+                >
+                  Share
+                </Button>
+              </Tooltip>
+            ) : (
+              <Button onClick={onClose} size="middle" className="w-full sm:w-auto">
+                Close
+              </Button>
+            )}
+          </div>
+
+          <Button
+            type="primary"
+            icon={<WhatsAppOutlined />}
+            loading={busyAction === "whatsapp"}
+            disabled={Boolean(busyAction)}
+            onClick={handleSendWhatsApp}
+            size="large"
+            block
+            className="sm:!w-auto"
+            style={{ backgroundColor: "#16A34A", borderColor: "#16A34A" }}
+          >
+            WhatsApp PDF
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 };
 

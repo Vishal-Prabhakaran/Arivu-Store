@@ -1,4 +1,6 @@
 import React from "react";
+import { Button, Empty } from "antd";
+import { DownloadOutlined } from "@ant-design/icons";
 import { useStore } from "../context/StoreContext";
 import { exportToCSV, formatINR } from "../utils/formatters";
 
@@ -43,33 +45,39 @@ const ReportsScreen = () => {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap justify-between items-center gap-3">
-        <h2 className="text-2xl font-bold text-slate-800">Reports Maintenance</h2>
-        <div className="flex gap-2">
-          <button
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
+        <h2 className="text-xl sm:text-2xl font-bold text-slate-800 !m-0">Reports Maintenance</h2>
+        <div className="grid grid-cols-2 sm:flex gap-2">
+          <Button
+            type="primary"
+            icon={<DownloadOutlined />}
             onClick={handleExportSales}
-            className="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-2 rounded-lg text-sm font-medium"
+            size="middle"
           >
-            Export Sales CSV
-          </button>
-          <button
+            Sales CSV
+          </Button>
+          <Button
+            icon={<DownloadOutlined />}
             onClick={handleExportInventory}
-            className="bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 rounded-lg text-sm font-medium"
+            size="middle"
           >
-            Export Stock CSV
-          </button>
+            Stock CSV
+          </Button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-          <h3 className="font-semibold text-slate-800 mb-3">Payment Mode Breakdown</h3>
-          <div className="space-y-2 text-sm">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+          <h3 className="font-semibold text-slate-800 mb-3 text-base">Payment Mode Breakdown</h3>
+          <div className="space-y-1 text-sm">
             {["Cash", "UPI", "Card"].map((mode) => (
-              <div key={mode} className="flex justify-between py-2 border-b last:border-0">
-                <span>{mode}</span>
-                <span className="font-bold text-emerald-700">
+              <div
+                key={mode}
+                className="flex justify-between items-center py-2.5 border-b border-slate-100 last:border-0"
+              >
+                <span className="text-slate-700">{mode}</span>
+                <span className="font-bold text-emerald-700 whitespace-nowrap">
                   {formatINR(paymentTotals[mode] || 0)}
                 </span>
               </div>
@@ -77,16 +85,21 @@ const ReportsScreen = () => {
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-          <h3 className="font-semibold text-slate-800 mb-3">Category Sales</h3>
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+          <h3 className="font-semibold text-slate-800 mb-3 text-base">Category Sales</h3>
           {Object.keys(categoryTotals).length === 0 ? (
-            <p className="text-sm text-slate-400">No sales data yet.</p>
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No sales data yet" />
           ) : (
-            <div className="space-y-2 text-sm">
+            <div className="space-y-1 text-sm">
               {Object.entries(categoryTotals).map(([cat, amt]) => (
-                <div key={cat} className="flex justify-between py-2 border-b last:border-0">
-                  <span>{cat}</span>
-                  <span className="font-semibold">{formatINR(amt)}</span>
+                <div
+                  key={cat}
+                  className="flex justify-between items-center gap-2 py-2.5 border-b border-slate-100 last:border-0"
+                >
+                  <span className="text-slate-700 truncate min-w-0">{cat}</span>
+                  <span className="font-semibold text-slate-900 whitespace-nowrap shrink-0">
+                    {formatINR(amt)}
+                  </span>
                 </div>
               ))}
             </div>

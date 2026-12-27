@@ -1,7 +1,27 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
+import {
+  Button,
+  Input,
+  Select,
+  Tag,
+  Alert,
+  Table,
+  Popconfirm,
+  Empty,
+  App as AntApp,
+} from "antd";
+import {
+  PlusOutlined,
+  CheckOutlined,
+  EditOutlined,
+  DeleteOutlined,
+  CloseOutlined,
+} from "@ant-design/icons";
 import { useStore } from "../context/StoreContext";
 import { CATEGORIES } from "../data/seedData";
 import { formatINR, formatQty } from "../utils/formatters";
+import VoiceSearchInput from "./VoiceSearchInput";
+import { matchesGroceryQuery } from "../utils/grocerySearch";
 
 const emptyForm = {
   name: "",
@@ -20,90 +40,39 @@ const getErrorMessage = (err, fallback) => {
   return parts.length ? parts.join(" — ") : fallback;
 };
 
-const IconPlus = () => (
-  <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-    <path d="M10 4a1 1 0 011 1v4h4a1 1 0 110 2h-4v4a1 1 0 11-2 0v-4H5a1 1 0 110-2h4V5a1 1 0 011-1z" />
-  </svg>
-);
-
-const IconCheck = () => (
-  <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-    <path
-      fillRule="evenodd"
-      d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-      clipRule="evenodd"
-    />
-  </svg>
-);
-
-const IconEdit = () => (
-  <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-    <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
-  </svg>
-);
-
-const IconTrash = () => (
-  <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-    <path
-      fillRule="evenodd"
-      d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z"
-      clipRule="evenodd"
-    />
-  </svg>
-);
-
-const IconClose = () => (
-  <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-    <path
-      fillRule="evenodd"
-      d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-      clipRule="evenodd"
-    />
-  </svg>
-);
-
-const IconSpinner = () => (
-  <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-    <path
-      className="opacity-75"
-      fill="currentColor"
-      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-    />
-  </svg>
-);
-
 const InventoryScreen = () => {
   const { items, addItem, updateItem, deleteItem } = useStore();
+  const { message } = AntApp.useApp();
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [unitFilter, setUnitFilter] = useState("all");
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState(null);
+  const [mobileFormOpen, setMobileFormOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [notice, setNotice] = useState(null);
 
-  const showNotice = (type, message) => {
-    setNotice({ type, message });
-  };
-
-  const categoryOptions = Array.from(
-    new Set([
-      "All",
-      ...CATEGORIES.filter((c) => c !== "All"),
-      ...items.map((item) => item.category).filter(Boolean),
-    ])
+  const categoryOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          "All",
+          ...CATEGORIES.filter((c) => c !== "All"),
+          ...items.map((item) => item.category).filter(Boolean),
+        ])
+      ),
+    [items]
   );
 
-  const filtered = items.filter((item) => {
-    const matchesSearch =
-      item.name.toLowerCase().includes(search.toLowerCase()) ||
-      (item.sku || "").toLowerCase().includes(search.toLowerCase());
-    const matchesCategory = categoryFilter === "All" || item.category === categoryFilter;
-    const matchesUnit = unitFilter === "all" || item.unit === unitFilter;
-    return matchesSearch && matchesCategory && matchesUnit;
-  });
+  const filtered = useMemo(() => {
+    return items.filter((item) => {
+      const matchesCategory = categoryFilter === "All" || item.category === categoryFilter;
+      const matchesUnit = unitFilter === "all" || item.unit === unitFilter;
+      if (!matchesCategory || !matchesUnit) return false;
+      return matchesGroceryQuery(item, search);
+    });
+  }, [items, search, categoryFilter, unitFilter]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -115,15 +84,15 @@ const InventoryScreen = () => {
     const minStock = Number(form.minStock || 5);
 
     if (!form.name.trim()) {
-      showNotice("error", "Item name is required.");
+      setNotice({ type: "error", message: "Item name is required." });
       return;
     }
     if (Number.isNaN(price) || price < 0) {
-      showNotice("error", "Please enter a valid non-negative price.");
+      setNotice({ type: "error", message: "Please enter a valid non-negative price." });
       return;
     }
     if (Number.isNaN(stock) || stock < 0) {
-      showNotice("error", "Please enter a valid non-negative stock quantity.");
+      setNotice({ type: "error", message: "Please enter a valid non-negative stock quantity." });
       return;
     }
 
@@ -132,7 +101,7 @@ const InventoryScreen = () => {
       name: form.name.trim(),
       price,
       gst: Number.isNaN(gst) ? 0 : gst,
-      stock,
+      stock: Number(stock.toFixed(3)),
       minStock: Number.isNaN(minStock) ? 5 : minStock,
       sku: (form.sku || "").trim() || `SKU-${Math.floor(100 + Math.random() * 900)}`,
     };
@@ -142,14 +111,15 @@ const InventoryScreen = () => {
       if (editingId) {
         await updateItem({ ...payload, id: editingId });
         setEditingId(null);
-        showNotice("success", `Updated "${payload.name}" in inventory.`);
+        message.success(`Updated "${payload.name}"`);
       } else {
         await addItem(payload);
-        showNotice("success", `Added "${payload.name}" to inventory.`);
+        message.success(`Added "${payload.name}"`);
       }
       setForm(emptyForm);
+      setMobileFormOpen(false);
     } catch (err) {
-      showNotice("error", getErrorMessage(err, "Failed to save inventory item."));
+      setNotice({ type: "error", message: getErrorMessage(err, "Failed to save inventory item.") });
     } finally {
       setSaving(false);
     }
@@ -168,6 +138,10 @@ const InventoryScreen = () => {
       sku: item.sku || "",
     });
     setEditingId(item.id);
+    setMobileFormOpen(true);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
   const handleDelete = async (item) => {
@@ -178,255 +152,412 @@ const InventoryScreen = () => {
       if (editingId === item.id) {
         setEditingId(null);
         setForm(emptyForm);
+        setMobileFormOpen(false);
       }
-      showNotice("success", `Deleted "${item.name}".`);
+      message.success(`Deleted "${item.name}"`);
     } catch (err) {
-      showNotice("error", getErrorMessage(err, `Failed to delete "${item.name}".`));
+      setNotice({
+        type: "error",
+        message: getErrorMessage(err, `Failed to delete "${item.name}".`),
+      });
     } finally {
       setDeletingId(null);
     }
   };
 
+  const columns = [
+    {
+      title: "Item",
+      dataIndex: "name",
+      key: "name",
+      render: (text, record) => (
+        <div>
+          <div className="font-semibold text-slate-800">{text}</div>
+          {record.sku && <div className="text-[11px] text-slate-400">{record.sku}</div>}
+        </div>
+      ),
+    },
+    {
+      title: "Category",
+      dataIndex: "category",
+      key: "category",
+    },
+    {
+      title: "Unit",
+      dataIndex: "unit",
+      key: "unit",
+      render: (unit) => (
+        <Tag color={unit === "kg" ? "gold" : "blue"} className="!m-0">
+          {unit}
+        </Tag>
+      ),
+    },
+    {
+      title: "Rate",
+      key: "price",
+      render: (_, record) => (
+        <span className="font-semibold text-emerald-700">
+          {formatINR(record.price)}/{record.unit}
+        </span>
+      ),
+    },
+    {
+      title: "GST",
+      dataIndex: "gst",
+      key: "gst",
+      render: (gst) => `${gst}%`,
+    },
+    {
+      title: "Stock",
+      key: "stock",
+      render: (_, record) => {
+        const low = record.stock <= record.minStock;
+        return (
+          <Tag color={low ? "red" : "default"} className="!m-0 font-semibold">
+            {formatQty(record.stock, record.unit)}
+          </Tag>
+        );
+      },
+    },
+    {
+      title: "Actions",
+      key: "actions",
+      align: "right",
+      render: (_, record) => (
+        <div className="inline-flex items-center gap-1">
+          <Button
+            type="text"
+            icon={<EditOutlined />}
+            onClick={() => handleEdit(record)}
+            aria-label={`Edit ${record.name}`}
+            className="!text-emerald-700"
+          />
+          <Popconfirm
+            title={`Delete "${record.name}"?`}
+            okText="Delete"
+            cancelText="Cancel"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => handleDelete(record)}
+          >
+            <Button
+              type="text"
+              danger
+              loading={deletingId === record.id}
+              icon={<DeleteOutlined />}
+              aria-label={`Delete ${record.name}`}
+            />
+          </Popconfirm>
+        </div>
+      ),
+    },
+  ];
+
   return (
-    <div className="space-y-6">
-      <h2 className="text-2xl font-bold text-slate-800">Inventory Management</h2>
+    <div className="space-y-4 sm:space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-bold text-slate-800 !m-0">
+            Inventory Management
+          </h2>
+          <p className="text-xs text-slate-500 !mb-0">{items.length} products in store</p>
+        </div>
+
+        <Button
+          type="primary"
+          icon={mobileFormOpen && !editingId ? <CloseOutlined /> : <PlusOutlined />}
+          onClick={() => {
+            if (mobileFormOpen && !editingId) {
+              setMobileFormOpen(false);
+            } else {
+              setEditingId(null);
+              setForm(emptyForm);
+              setMobileFormOpen(true);
+            }
+          }}
+          className="md:!hidden shrink-0"
+        >
+          {mobileFormOpen && !editingId ? "Close" : "Add Item"}
+        </Button>
+      </div>
 
       {notice && (
-        <div
-          role="alert"
-          className={`flex items-start justify-between gap-3 p-3.5 rounded-xl border text-sm ${
-            notice.type === "error"
-              ? "bg-red-50 text-red-800 border-red-200"
-              : "bg-emerald-50 text-emerald-800 border-emerald-200"
-          }`}
-        >
-          <div>
-            <span className="font-semibold">
-              {notice.type === "error" ? "Error: " : "Success: "}
-            </span>
-            {notice.message}
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            title="Dismiss"
-            aria-label="Dismiss notification"
-            className="opacity-70 hover:opacity-100"
-          >
-            <IconClose />
-          </button>
-        </div>
+        <Alert
+          type={notice.type}
+          showIcon
+          closable
+          onClose={() => setNotice(null)}
+          message={notice.message}
+        />
       )}
 
+      {/* Add / Edit Item Form — collapsible on mobile, always shown on md+ */}
       <form
         onSubmit={handleSubmit}
-        className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+        className={`${
+          mobileFormOpen ? "grid" : "hidden"
+        } md:grid bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3`}
       >
-        <input
-          type="text"
-          placeholder="Basmati Rice"
-          title="Item Name"
-          value={form.name}
-          onChange={(e) => setForm({ ...form, name: e.target.value })}
-          className="px-3 py-2 border rounded-lg text-sm"
-          required
-        />
-        <select
-          title="Category"
-          aria-label="Category"
-          value={form.category}
-          onChange={(e) => setForm({ ...form, category: e.target.value })}
-          className="px-3 py-2 border rounded-lg text-sm"
-        >
-          {CATEGORIES.filter((c) => c !== "All").map((cat) => (
-            <option key={cat}>{cat}</option>
-          ))}
-        </select>
-        <select
-          title="Unit"
-          aria-label="Unit"
-          value={form.unit}
-          onChange={(e) => setForm({ ...form, unit: e.target.value })}
-          className="px-3 py-2 border rounded-lg text-sm"
-        >
-          <option value="kg">kg</option>
-          <option value="pcs">pcs</option>
-        </select>
-        <input
-          type="number"
-          step="0.01"
-          placeholder={form.unit === "kg" ? "₹ / kg" : "₹ / pc"}
-          title="Price"
-          value={form.price}
-          onChange={(e) => setForm({ ...form, price: e.target.value })}
-          className="px-3 py-2 border rounded-lg text-sm"
-          required
-        />
-        <input
-          type="number"
-          step="0.01"
-          placeholder="Stock"
-          title="Current Stock"
-          value={form.stock}
-          onChange={(e) => setForm({ ...form, stock: e.target.value })}
-          className="px-3 py-2 border rounded-lg text-sm"
-          required
-        />
-        <input
-          type="number"
-          placeholder="Min Alert"
-          title="Minimum Stock Alert"
-          value={form.minStock}
-          onChange={(e) => setForm({ ...form, minStock: e.target.value })}
-          className="px-3 py-2 border rounded-lg text-sm"
-        />
-        <select
-          title="GST"
-          aria-label="GST"
-          value={form.gst}
-          onChange={(e) => setForm({ ...form, gst: e.target.value })}
-          className="px-3 py-2 border rounded-lg text-sm"
-        >
-          <option value={0}>0%</option>
-          <option value={5}>5%</option>
-          <option value={12}>12%</option>
-          <option value={18}>18%</option>
-        </select>
-        <div className="flex gap-2">
-          <button
-            type="submit"
-            disabled={saving}
-            title={editingId ? "Update" : "Add"}
-            aria-label={editingId ? "Update item" : "Add item"}
-            className="flex-1 flex items-center justify-center bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white rounded-lg py-2"
+        <div className="sm:col-span-2 lg:col-span-4 flex items-center justify-between -mb-1 md:hidden">
+          <h3 className="text-sm font-bold text-slate-800 !m-0">
+            {editingId ? "Edit Item" : "Add New Item"}
+          </h3>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Item Name</label>
+          <Input
+            placeholder="e.g. Basmati Rice"
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Category</label>
+          <Select
+            className="w-full"
+            aria-label="Category"
+            value={form.category}
+            onChange={(val) => setForm({ ...form, category: val })}
+            options={CATEGORIES.filter((c) => c !== "All").map((cat) => ({
+              value: cat,
+              label: cat,
+            }))}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">Unit</label>
+            <Select
+              className="w-full"
+              aria-label="Unit"
+              value={form.unit}
+              onChange={(val) => setForm({ ...form, unit: val })}
+              options={[
+                { value: "kg", label: "kg" },
+                { value: "pcs", label: "pcs" },
+              ]}
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">GST</label>
+            <Select
+              className="w-full"
+              aria-label="GST"
+              value={Number(form.gst)}
+              onChange={(val) => setForm({ ...form, gst: val })}
+              options={[
+                { value: 0, label: "0%" },
+                { value: 5, label: "5%" },
+                { value: 12, label: "12%" },
+                { value: 18, label: "18%" },
+              ]}
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+            Rate ({form.unit === "kg" ? "₹ / kg" : "₹ / pc"})
+          </label>
+          <Input
+            type="number"
+            inputMode="decimal"
+            step="0.01"
+            min="0"
+            placeholder={form.unit === "kg" ? "₹ / kg" : "₹ / pc"}
+            value={form.price}
+            onChange={(e) => setForm({ ...form, price: e.target.value })}
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+            Current Stock ({form.unit})
+          </label>
+          <Input
+            type="number"
+            inputMode="decimal"
+            step="0.001"
+            min="0"
+            placeholder={form.unit === "kg" ? "e.g. 25.5" : "e.g. 40"}
+            value={form.stock}
+            onChange={(e) => setForm({ ...form, stock: e.target.value })}
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+            Min Stock Alert
+          </label>
+          <Input
+            type="number"
+            inputMode="decimal"
+            step="0.001"
+            min="0"
+            placeholder="Min Alert"
+            value={form.minStock}
+            onChange={(e) => setForm({ ...form, minStock: e.target.value })}
+          />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+            SKU (Optional)
+          </label>
+          <Input
+            placeholder="Auto-generated if empty"
+            value={form.sku}
+            onChange={(e) => setForm({ ...form, sku: e.target.value })}
+          />
+        </div>
+
+        <div className="flex items-end gap-2">
+          <Button
+            type="primary"
+            htmlType="submit"
+            loading={saving}
+            block
+            icon={editingId ? <CheckOutlined /> : <PlusOutlined />}
           >
-            {saving ? <IconSpinner /> : editingId ? <IconCheck /> : <IconPlus />}
-          </button>
-          {editingId && (
-            <button
-              type="button"
+            {editingId ? "Update" : "Add Item"}
+          </Button>
+          {(editingId || mobileFormOpen) && (
+            <Button
               disabled={saving}
-              title="Cancel"
-              aria-label="Cancel editing"
+              icon={<CloseOutlined />}
+              aria-label="Cancel"
               onClick={() => {
                 setEditingId(null);
                 setForm(emptyForm);
+                setMobileFormOpen(false);
                 setNotice(null);
               }}
-              className="px-3 flex items-center justify-center bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg"
-            >
-              <IconClose />
-            </button>
+            />
           )}
         </div>
       </form>
 
-      <div className="flex flex-wrap gap-3 items-center">
-        <input
-          type="text"
-          placeholder="Search / SKU..."
-          title="Search item name or SKU"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="flex-1 min-w-[220px] px-3 py-2 border bg-white rounded-lg text-sm"
-        />
-        <select
-          title="Filter by Category"
-          aria-label="Filter by Category"
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          className="px-3 py-2 border bg-white rounded-lg text-sm"
-        >
-          {categoryOptions.map((cat) => (
-            <option key={cat} value={cat}>
-              {cat}
-            </option>
-          ))}
-        </select>
-        <select
-          title="Filter by Unit"
-          aria-label="Filter by Unit"
-          value={unitFilter}
-          onChange={(e) => setUnitFilter(e.target.value)}
-          className="px-3 py-2 border bg-white rounded-lg text-sm"
-        >
-          <option value="all">All</option>
-          <option value="kg">kg</option>
-          <option value="pcs">pcs</option>
-        </select>
+      {/* Search (with voice!) & Filters */}
+      <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center">
+        <div className="flex-1">
+          <VoiceSearchInput
+            value={search}
+            onChange={setSearch}
+            items={items}
+            placeholder="Search or speak (தமிழ் / English)..."
+            ariaLabel="Search inventory items"
+          />
+        </div>
+        <div className="grid grid-cols-2 sm:flex gap-2 min-w-0">
+          <Select
+            size="large"
+            aria-label="Filter by Category"
+            value={categoryFilter}
+            onChange={setCategoryFilter}
+            className="w-full min-w-0 sm:w-auto sm:min-w-[160px]"
+            options={categoryOptions.map((cat) => ({ value: cat, label: cat }))}
+          />
+          <Select
+            size="large"
+            aria-label="Filter by Unit"
+            value={unitFilter}
+            onChange={setUnitFilter}
+            className="w-full min-w-0 sm:w-auto sm:min-w-[120px]"
+            options={[
+              { value: "all", label: "All Units" },
+              { value: "kg", label: "kg" },
+              { value: "pcs", label: "pcs" },
+            ]}
+          />
+        </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-sm">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-slate-50 text-slate-600 border-b">
-            <tr>
-              <th className="px-4 py-3">Item</th>
-              <th className="px-4 py-3">Category</th>
-              <th className="px-4 py-3">Unit</th>
-              <th className="px-4 py-3">Rate</th>
-              <th className="px-4 py-3">GST</th>
-              <th className="px-4 py-3">Stock</th>
-              <th className="px-4 py-3 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {filtered.map((item) => (
-              <tr key={item.id} className="hover:bg-slate-50">
-                <td className="px-4 py-3 font-medium text-slate-800">{item.name}</td>
-                <td className="px-4 py-3 text-slate-600">{item.category}</td>
-                <td className="px-4 py-3">
-                  <span
-                    title={item.unit === "kg" ? "Weight (kg)" : "Pieces (pcs)"}
-                    className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                      item.unit === "kg"
-                        ? "bg-amber-100 text-amber-800"
-                        : "bg-blue-100 text-blue-800"
-                    }`}
-                  >
-                    {item.unit}
-                  </span>
-                </td>
-                <td className="px-4 py-3 font-medium">
-                  {formatINR(item.price)}/{item.unit}
-                </td>
-                <td className="px-4 py-3">{item.gst}%</td>
-                <td className="px-4 py-3">
-                  <span
-                    title={`Min: ${formatQty(item.minStock, item.unit)}`}
-                    className={
-                      item.stock <= item.minStock ? "text-red-600 font-bold" : "text-slate-700"
-                    }
-                  >
-                    {formatQty(item.stock, item.unit)}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-right">
-                  <div className="inline-flex items-center gap-2">
-                    <button
-                      type="button"
-                      title="Edit"
-                      aria-label={`Edit ${item.name}`}
-                      onClick={() => handleEdit(item)}
-                      className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-50"
-                    >
-                      <IconEdit />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingId === item.id}
-                      title="Delete"
-                      aria-label={`Delete ${item.name}`}
-                      onClick={() => handleDelete(item)}
-                      className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-50"
-                    >
-                      {deletingId === item.id ? <IconSpinner /> : <IconTrash />}
-                    </button>
+      {/* Mobile Cards View */}
+      <div className="md:hidden space-y-2.5">
+        {filtered.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-8">
+            <Empty description="No matching inventory items" />
+          </div>
+        ) : (
+          filtered.map((item) => {
+            const lowStock = item.stock <= item.minStock;
+            return (
+              <div
+                key={item.id}
+                className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h4 className="font-semibold text-slate-900 text-sm leading-snug !m-0">
+                      {item.name}
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5 !mb-0">
+                      {item.category}
+                      {item.sku ? ` • ${item.sku}` : ""}
+                    </p>
                   </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  <span className="text-sm font-extrabold text-emerald-700 whitespace-nowrap">
+                    {formatINR(item.price)}/{item.unit}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 pt-2 border-t border-slate-100">
+                  <div className="flex items-center flex-wrap gap-1.5 text-xs">
+                    <Tag color={item.unit === "kg" ? "gold" : "blue"} className="!m-0">
+                      {item.unit}
+                    </Tag>
+                    <span className="text-slate-500">GST {item.gst}%</span>
+                    <Tag color={lowStock ? "red" : "default"} className="!m-0 font-semibold">
+                      Stock: {formatQty(item.stock, item.unit)}
+                    </Tag>
+                  </div>
+
+                  <div className="inline-flex items-center gap-1 shrink-0">
+                    <Button
+                      size="small"
+                      icon={<EditOutlined />}
+                      onClick={() => handleEdit(item)}
+                      aria-label={`Edit ${item.name}`}
+                      className="!text-emerald-700"
+                    />
+                    <Popconfirm
+                      placement="topRight"
+                      title={`Delete "${item.name}"?`}
+                      okText="Delete"
+                      cancelText="Cancel"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => handleDelete(item)}
+                    >
+                      <Button
+                        size="small"
+                        danger
+                        loading={deletingId === item.id}
+                        icon={<DeleteOutlined />}
+                        aria-label={`Delete ${item.name}`}
+                      />
+                    </Popconfirm>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Ant Design Table View */}
+      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+        <Table
+          rowKey="id"
+          columns={columns}
+          dataSource={filtered}
+          pagination={{ pageSize: 12, hideOnSinglePage: true }}
+          size="middle"
+        />
       </div>
     </div>
   );

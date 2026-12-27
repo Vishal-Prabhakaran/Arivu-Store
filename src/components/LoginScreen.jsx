@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import { Input, Button, Alert } from "antd";
+import { MailOutlined, LockOutlined } from "@ant-design/icons";
 import { useStore } from "../context/StoreContext";
 
 const formatAuthError = (err) => {
@@ -34,43 +36,37 @@ const LoginScreen = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-emerald-900 via-teal-800 to-slate-900 p-4">
+    <div className="min-h-[100dvh] flex items-center justify-center bg-gradient-to-br from-emerald-900 via-teal-800 to-slate-900 p-3 sm:p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">
-        <div className="bg-emerald-700 p-6 text-white text-center">
-          <h1 className="text-3xl font-bold tracking-tight">Arivu Store</h1>
-          <p className="text-emerald-100 text-sm mt-1">
+        <div className="bg-emerald-700 p-5 sm:p-6 text-white text-center">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight !m-0">Arivu Store</h1>
+          <p className="text-emerald-100 text-xs sm:text-sm mt-1 !mb-0">
             Departmental Store POS &amp; Inventory Suite
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
           {error && (
-            <div
-              role="alert"
-              className="flex items-start justify-between gap-2 bg-red-50 text-red-700 text-sm p-3 rounded-lg border border-red-200"
-            >
-              <span>{error}</span>
-              <button
-                type="button"
-                onClick={() => setError("")}
-                className="text-xs font-bold"
-                aria-label="Dismiss error"
-              >
-                ✕
-              </button>
-            </div>
+            <Alert
+              type="error"
+              showIcon
+              closable
+              onClose={() => setError("")}
+              message={error}
+            />
           )}
 
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">
               Staff Email
             </label>
-            <input
+            <Input
+              size="large"
               type="email"
+              prefix={<MailOutlined className="text-slate-400" />}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="e.g., admin@arivustore.com"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
               autoComplete="email"
               required
             />
@@ -80,26 +76,28 @@ const LoginScreen = () => {
             <label className="block text-sm font-medium text-slate-700 mb-1">
               Password
             </label>
-            <input
-              type="password"
+            <Input.Password
+              size="large"
+              prefix={<LockOutlined className="text-slate-400" />}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter password"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
               autoComplete="current-password"
               required
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white font-semibold py-2.5 rounded-lg transition"
+          <Button
+            type="primary"
+            htmlType="submit"
+            size="large"
+            block
+            loading={loading}
           >
             {loading ? "Signing in..." : "Sign In to Arivu Store"}
-          </button>
+          </Button>
 
-          <p className="text-xs text-slate-500 text-center pt-2">
+          <p className="text-xs text-slate-500 text-center pt-1 !mb-0">
             Accounts are managed in Supabase Authentication &gt; Users.
           </p>
         </form>

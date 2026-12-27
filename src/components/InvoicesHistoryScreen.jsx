@@ -1,4 +1,6 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
+import { Input, Button, Table, Tag, Alert, Empty } from "antd";
+import { SearchOutlined, ReloadOutlined, EyeOutlined } from "@ant-design/icons";
 import { useStore } from "../context/StoreContext";
 import { formatINR } from "../utils/formatters";
 import InvoiceModal from "./InvoiceModal";
@@ -10,13 +12,16 @@ const InvoicesHistoryScreen = () => {
   const [errorMsg, setErrorMsg] = useState("");
   const [refreshing, setRefreshing] = useState(false);
 
-  const filtered = invoices.filter((inv) => {
-    const q = search.toLowerCase();
-    return (
-      (inv.id || "").toLowerCase().includes(q) ||
-      (inv.customerName || "").toLowerCase().includes(q)
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return invoices;
+    return invoices.filter(
+      (inv) =>
+        (inv.id || "").toLowerCase().includes(q) ||
+        (inv.customerName || "").toLowerCase().includes(q) ||
+        (inv.customerPhone || "").toLowerCase().includes(q)
     );
-  });
+  }, [invoices, search]);
 
   const handleRefresh = async () => {
     if (!refreshStoreData) return;
@@ -31,90 +36,157 @@ const InvoicesHistoryScreen = () => {
     }
   };
 
+  const columns = [
+    {
+      title: "Invoice ID",
+      dataIndex: "id",
+      key: "id",
+      render: (id) => <span className="font-semibold text-emerald-700">{id}</span>,
+    },
+    {
+      title: "Date & Time",
+      dataIndex: "date",
+      key: "date",
+      render: (date) => (
+        <span className="text-slate-600 text-xs">{new Date(date).toLocaleString("en-IN")}</span>
+      ),
+    },
+    {
+      title: "Customer",
+      dataIndex: "customerName",
+      key: "customerName",
+    },
+    {
+      title: "Payment",
+      dataIndex: "paymentMode",
+      key: "paymentMode",
+      render: (mode) => <Tag className="!m-0">{mode}</Tag>,
+    },
+    {
+      title: "Amount",
+      dataIndex: "grandTotal",
+      key: "grandTotal",
+      align: "right",
+      render: (val) => <span className="font-bold">{formatINR(val)}</span>,
+    },
+    {
+      title: "Action",
+      key: "action",
+      align: "right",
+      render: (_, record) => (
+        <Button
+          type="link"
+          size="small"
+          icon={<EyeOutlined />}
+          onClick={() => setSelected(record)}
+        >
+          View / PDF
+        </Button>
+      ),
+    },
+  ];
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap justify-between items-center gap-3">
-        <h2 className="text-2xl font-bold text-slate-800">Invoice History</h2>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            placeholder="Search Invoice ID or Customer..."
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-bold text-slate-800 !m-0">Invoice History</h2>
+          <p className="text-xs text-slate-500 !mb-0">{filtered.length} invoices</p>
+        </div>
+
+        <div className="flex gap-2 w-full sm:w-auto">
+          <Input
+            size="large"
+            allowClear
+            prefix={<SearchOutlined className="text-slate-400" />}
+            placeholder="Search ID, name or phone..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="px-3 py-2 border bg-white rounded-lg text-sm w-64"
+            className="flex-1 sm:w-64 min-w-0"
           />
           {refreshStoreData && (
-            <button
-              type="button"
-              disabled={refreshing}
+            <Button
+              size="large"
+              icon={<ReloadOutlined />}
+              loading={refreshing}
               onClick={handleRefresh}
-              className="px-3 py-2 border border-slate-300 bg-white hover:bg-slate-100 rounded-lg text-sm font-medium disabled:opacity-50"
+              aria-label="Refresh invoices"
+              className="shrink-0"
             >
-              {refreshing ? "Refreshing..." : "Refresh"}
-            </button>
+              <span className="hidden sm:inline">Refresh</span>
+            </Button>
           )}
         </div>
       </div>
 
       {errorMsg && (
-        <div
-          role="alert"
-          className="flex items-center justify-between bg-red-50 text-red-800 border border-red-200 p-3 rounded-xl text-sm"
-        >
-          <span>Error: {errorMsg}</span>
-          <button
-            type="button"
-            onClick={() => setErrorMsg("")}
-            className="text-xs font-bold"
-          >
-            ✕
-          </button>
-        </div>
+        <Alert
+          type="error"
+          showIcon
+          closable
+          onClose={() => setErrorMsg("")}
+          message={errorMsg}
+        />
       )}
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-sm">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-slate-50 text-slate-600 border-b">
-            <tr>
-              <th className="px-4 py-3">Invoice ID</th>
-              <th className="px-4 py-3">Date &amp; Time</th>
-              <th className="px-4 py-3">Customer</th>
-              <th className="px-4 py-3">Payment</th>
-              <th className="px-4 py-3 text-right">Amount</th>
-              <th className="px-4 py-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {filtered.length === 0 ? (
-              <tr>
-                <td colSpan="6" className="text-center py-8 text-slate-400">
-                  No invoices found.
-                </td>
-              </tr>
-            ) : (
-              filtered.map((inv) => (
-                <tr key={inv.dbId || inv.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3 font-semibold text-emerald-700">{inv.id}</td>
-                  <td className="px-4 py-3 text-slate-600">
-                    {new Date(inv.date).toLocaleString()}
-                  </td>
-                  <td className="px-4 py-3">{inv.customerName}</td>
-                  <td className="px-4 py-3">{inv.paymentMode}</td>
-                  <td className="px-4 py-3 text-right font-bold">{formatINR(inv.grandTotal)}</td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => setSelected(inv)}
-                      className="text-emerald-700 font-medium hover:underline"
-                    >
-                      View / Reprint
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+      {/* Mobile Invoice Cards */}
+      <div className="md:hidden space-y-2.5">
+        {filtered.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-8">
+            <Empty description="No invoices found" />
+          </div>
+        ) : (
+          filtered.map((inv) => (
+            <div
+              key={inv.dbId || inv.id}
+              className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 space-y-2"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-bold text-emerald-700 text-sm !m-0">{inv.id}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5 !mb-0">
+                    {new Date(inv.date).toLocaleString("en-IN")}
+                  </p>
+                </div>
+                <span className="font-extrabold text-slate-900 text-base whitespace-nowrap">
+                  {formatINR(inv.grandTotal)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-xs text-slate-700 truncate">
+                    {inv.customerName || "Walk-in Customer"}
+                  </span>
+                  <Tag className="!m-0 !text-[10px] shrink-0">{inv.paymentMode}</Tag>
+                </div>
+
+                <Button
+                  type="primary"
+                  ghost
+                  size="small"
+                  icon={<EyeOutlined />}
+                  onClick={() => setSelected(inv)}
+                  className="shrink-0"
+                >
+                  View / PDF
+                </Button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Ant Design Table */}
+      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+        <Table
+          rowKey={(record) => record.dbId || record.id}
+          columns={columns}
+          dataSource={filtered}
+          pagination={{ pageSize: 12, hideOnSinglePage: true }}
+          locale={{ emptyText: <Empty description="No invoices found" /> }}
+          size="middle"
+        />
       </div>
 
       {selected && <InvoiceModal invoice={selected} onClose={() => setSelected(null)} />}

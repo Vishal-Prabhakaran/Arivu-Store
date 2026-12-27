@@ -1,10 +1,59 @@
 @import "tailwindcss";
 
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+  background-color: #f8fafc;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* Prevent iOS Safari forced zoom when tapping inputs on mobile */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea,
+  .ant-input,
+  .ant-input-affix-wrapper input {
+    font-size: 16px !important;
+  }
+
+  .ant-modal {
+    max-width: calc(100vw - 16px) !important;
+    margin: 8px auto !important;
+  }
+}
+
+/* Keep Segmented tab items crisp and non-wrapping on narrow phones */
+.mobile-bill-segmented .ant-segmented-item-label {
+  padding-inline: 6px !important;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+/* Ensure Popconfirm popovers never clip off narrow mobile edges */
+.ant-popover {
+  max-width: calc(100vw - 24px);
+}
+
 @media print {
   body * {
     visibility: hidden;
   }
-  #printable-invoice, #printable-invoice * {
+  #printable-invoice,
+  #printable-invoice * {
     visibility: visible;
   }
   #printable-invoice {
@@ -12,5 +61,10 @@
     left: 0;
     top: 0;
     width: 100%;
+    max-width: 100% !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
   }
 }
